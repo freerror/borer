@@ -9,6 +9,7 @@ base64 = "0.23.1"
 directories = "6.0.0"
 ratatui = { version = "0.30", default-features = false, features = ["crossterm"] }
 serde = { version = "1.0.229", features = ["derive"] }
+tempfile = "3.27"
 thiserror = "2.0.21"
 tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread", "process", "sync", "time", "io-util", "net", "signal"] }
 toml = "1.1.8"

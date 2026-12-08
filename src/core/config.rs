@@ -1,7 +1,13 @@
 use super::model::{Tunnel, TunnelId};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
-use std::path::{Path, PathBuf};
+use std::{
+    fs::{self, DirBuilder, Permissions},
+    io::{self, Write},
+    os::unix::fs::{DirBuilderExt, PermissionsExt},
+    path::{Path, PathBuf},
+};
+use tempfile::NamedTempFile;
 
 /// Global knobs, all optional in `tunnels.toml` (`[settings]`).
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -38,10 +44,26 @@ pub struct Config {
     pub tunnels: Vec<Tunnel>,
 }
 
+fn private_config_dir(dir: &Path) -> io::Result<()> {
+    DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
+    // Older releases created this application-owned directory with the user's umask.
+    fs::set_permissions(dir, Permissions::from_mode(0o700))
+}
+
+fn replace_private(path: &Path, dir: &Path, contents: &[u8]) -> Result<()> {
+    // NamedTempFile creates a new file at 0600 (or narrower), before any data is written.
+    let mut tmp = NamedTempFile::new_in(dir)?;
+    tmp.as_file().set_permissions(Permissions::from_mode(0o600))?;
+    tmp.write_all(contents)?;
+    tmp.persist(path)?;
+    Ok(())
+}
+
 impl Config {
     pub fn default_path() -> Result<PathBuf> {
         let dirs = directories::ProjectDirs::from("", "", "bore")
             .context("cannot determine config directory")?;
+        private_config_dir(dirs.config_dir())?;
         Ok(dirs.config_dir().join("tunnels.toml"))
     }
 
@@ -54,17 +76,16 @@ impl Config {
     }
 
     pub fn save(&self, path: &Path) -> Result<()> {
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir)?;
+        let contents = toml::to_string_pretty(self)?;
+        let dir = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+        // An existing BORE_CONFIG parent may be shared: never chmod it.
+        DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
+        match fs::read(path) {
+            Ok(previous) => replace_private(&path.with_extension("toml.bak"), dir, &previous)?,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e.into()),
         }
-        if path.exists() {
-            // One-deep backup so a bad save never costs the user their tunnel list.
-            let _ = std::fs::copy(path, path.with_extension("toml.bak"));
-        }
-        let tmp = path.with_extension("toml.tmp");
-        std::fs::write(&tmp, toml::to_string_pretty(self)?)?;
-        std::fs::rename(&tmp, path)?;
-        Ok(())
+        replace_private(path, dir, contents.as_bytes())
     }
 
     pub fn next_id(&self) -> TunnelId {
@@ -118,6 +139,37 @@ mod tests {
         let err = format!("{:#}", Config::load(&path).unwrap_err());
         assert!(err.contains("tunnels.toml"), "{err}");
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn save_replaces_legacy_files_without_chmodding_custom_parent() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("shared");
+        fs::create_dir(&dir).unwrap();
+        fs::set_permissions(&dir, Permissions::from_mode(0o755)).unwrap();
+        let path = dir.join("custom.toml");
+        let backup = path.with_extension("toml.bak");
+        let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        Config::default().save(&path).unwrap();
+        assert_eq!(mode(&path), 0o600);
+        fs::set_permissions(&path, Permissions::from_mode(0o644)).unwrap();
+        fs::write(&backup, "old backup").unwrap();
+        fs::set_permissions(&backup, Permissions::from_mode(0o644)).unwrap();
+        Config::default().save(&path).unwrap();
+        assert_eq!(mode(&dir), 0o755);
+        assert_eq!(mode(&path), 0o600);
+        assert_eq!(mode(&backup), 0o600);
+    }
+
+    #[test]
+    fn default_directory_is_private_on_creation_and_upgrade() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("bore");
+        private_config_dir(&dir).unwrap();
+        assert_eq!(fs::metadata(&dir).unwrap().permissions().mode() & 0o777, 0o700);
+        fs::set_permissions(&dir, Permissions::from_mode(0o755)).unwrap();
+        private_config_dir(&dir).unwrap();
+        assert_eq!(fs::metadata(&dir).unwrap().permissions().mode() & 0o777, 0o700);
     }
 
     #[test]
