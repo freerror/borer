@@ -98,6 +98,7 @@ pub struct App {
     pub config: Config,
     pub path: PathBuf,
     pub selected: usize,
+    pub table_offset: std::cell::Cell<usize>,
     pub button: usize,
     pub focus: Focus,
     pub dialog: Dialog,
@@ -122,6 +123,7 @@ impl App {
             config,
             path,
             selected: 0,
+            table_offset: Default::default(),
             button: 0,
             focus: Focus::Table,
             dialog: Dialog::None,
@@ -268,7 +270,7 @@ impl App {
         self.manager.shutdown(std::time::Duration::from_secs(3));
     }
 
-    fn activate_button(&mut self) {
+    pub(super) fn activate_button(&mut self) {
         match self.button {
             0 => self.open_new(),
             1 => self.autostart(),

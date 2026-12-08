@@ -4,6 +4,7 @@ use crate::core::manager::TunnelState;
 use super::form::Form;
 use ratatui::{
     Frame,
+    crossterm::event::{MouseButton, MouseEvent, MouseEventKind},
     layout::{Alignment, Constraint, Layout, Rect},
     style::{Color, Modifier, Style, Stylize},
     text::{Line, Span},
@@ -17,6 +18,16 @@ const DIM: Color = Color::DarkGray;
 const MIN_W: u16 = 60;
 const MIN_H: u16 = 12;
 
+fn sections(area: Rect, show_log: bool) -> [Rect; 5] {
+    Layout::vertical([
+        Constraint::Length(2),
+        Constraint::Min(5),
+        Constraint::Length(if show_log { 8 } else { 0 }),
+        Constraint::Length(3),
+        Constraint::Length(1),
+    ]).areas(area)
+}
+
 pub fn draw(f: &mut Frame, app: &App) {
     let area = f.area();
     if area.width < MIN_W || area.height < MIN_H {
@@ -27,15 +38,7 @@ pub fn draw(f: &mut Frame, app: &App) {
         );
         return;
     }
-    let log_h = if app.show_log { 8 } else { 0 };
-    let [title, body, log, buttons, status] = Layout::vertical([
-        Constraint::Length(2),
-        Constraint::Min(5),
-        Constraint::Length(log_h),
-        Constraint::Length(3),
-        Constraint::Length(1),
-    ])
-    .areas(f.area());
+    let [title, body, log, buttons, status] = sections(area, app.show_log);
 
     f.render_widget(
         Paragraph::new("Welcome to bore - SSH port forwarding tool")
@@ -223,8 +226,9 @@ fn draw_table(f: &mut Frame, app: &App, area: Rect) {
             Style::new().bg(Color::Rgb(40, 40, 40))
         })
         .block(block);
-    let mut state = TableState::default().with_selected(app.selected);
+    let mut state = TableState::default().with_offset(app.table_offset.get()).with_selected(app.selected);
     f.render_stateful_widget(table, area, &mut state);
+    app.table_offset.set(state.offset());
 }
 
 fn secs_until(at: std::time::Instant) -> u64 {
@@ -276,12 +280,36 @@ fn draw_log(f: &mut Frame, app: &App, area: Rect) {
     );
 }
 
+fn button_rects(area: Rect) -> [Rect; BUTTONS.len()] {
+    Layout::horizontal(BUTTONS.map(|b| Constraint::Length(b.len() as u16 + 6)))
+        .flex(ratatui::layout::Flex::SpaceAround)
+        .areas(area)
+}
+
+pub fn on_mouse(app: &mut App, area: Rect, mouse: MouseEvent) {
+    if mouse.kind != MouseEventKind::Down(MouseButton::Left) || !matches!(app.dialog, Dialog::None)
+        || area.width < MIN_W || area.height < MIN_H {
+        return;
+    }
+    let [_, body, _, buttons, _] = sections(area, app.show_log);
+    let point = (mouse.column, mouse.row).into();
+    let inner = Block::bordered().inner(body);
+    if inner.contains(point) && mouse.row > inner.y {
+        // The header occupies one line; every session occupies one more.
+        let index = app.table_offset.get() + usize::from(mouse.row - inner.y - 1);
+        if index < app.config.tunnels.len() {
+            app.selected = index;
+            app.focus = Focus::Table;
+        }
+    } else if let Some(i) = button_rects(buttons).iter().position(|r| r.contains(point)) {
+        app.focus = Focus::Buttons;
+        app.button = i;
+        app.activate_button();
+    }
+}
+
 fn draw_buttons(f: &mut Frame, app: &App, area: Rect) {
-    let cols = Layout::horizontal(
-        BUTTONS.iter().map(|b| Constraint::Length(b.len() as u16 + 6)).collect::<Vec<_>>(),
-    )
-    .flex(ratatui::layout::Flex::SpaceAround)
-    .split(area);
+    let cols = button_rects(area);
     for (i, label) in BUTTONS.iter().enumerate() {
         let sel = app.focus == Focus::Buttons && app.button == i;
         let style = if sel { Style::new().fg(Color::Black).bg(ACCENT).bold() } else { Style::new() };
@@ -386,6 +414,54 @@ mod tests {
     fn tiny_terminal_gets_a_message_not_garbage() {
         let (app, _rt) = app_with_tunnel();
         assert!(render(&app, 40, 8).contains("Terminal too small"));
+    }
+
+    #[test]
+    fn only_left_presses_on_visible_buttons_activate_them() {
+        let (mut app, _rt) = app_with_tunnel();
+        app.show_log = true;
+        let area = Rect::new(0, 0, 110, 24);
+        let text = render(&app, area.width, area.height);
+        let offset = text.chars().collect::<Vec<_>>().windows(4)
+            .position(|w| w == ['E', 'x', 'i', 't']).unwrap();
+        let click = MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: (offset % 110) as u16,
+            row: (offset / 110) as u16,
+            modifiers: ratatui::crossterm::event::KeyModifiers::NONE,
+        };
+        on_mouse(&mut app, area, MouseEvent { row: 0, ..click });
+        on_mouse(&mut app, area, MouseEvent { kind: MouseEventKind::Up(MouseButton::Left), ..click });
+        app.dialog = Dialog::Help;
+        on_mouse(&mut app, area, click);
+        assert!(!app.quit && app.focus == Focus::Table);
+        app.dialog = Dialog::None;
+        on_mouse(&mut app, area, click);
+        assert!(app.quit && app.focus == Focus::Buttons);
+        assert_eq!(BUTTONS[app.button], "Exit");
+    }
+
+    #[test]
+    fn clicking_a_scrolled_session_selects_without_starting_it() {
+        let (mut app, _rt) = app_with_tunnel();
+        for id in 2..=20 {
+            let mut t = Tunnel::blank(id);
+            t.name = format!("session-{id:02}");
+            app.config.tunnels.push(t);
+        }
+        app.focus = Focus::Buttons;
+        app.selected = 19;
+        let text = render(&app, 80, 16);
+        let cells: Vec<_> = text.chars().collect();
+        let target: Vec<_> = "session-18".chars().collect();
+        let offset = cells.windows(target.len()).position(|w| w == target).unwrap();
+        on_mouse(&mut app, Rect::new(0, 0, 80, 16), MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left), column: (offset % 80) as u16,
+            row: (offset / 80) as u16, modifiers: ratatui::crossterm::event::KeyModifiers::NONE,
+        });
+        assert!(app.focus == Focus::Table);
+        assert_eq!(app.current().unwrap().id, 18);
+        assert_eq!(app.state(18), TunnelState::Stopped);
     }
 
     #[test]

@@ -3,7 +3,7 @@ mod tui;
 
 use anyhow::Result;
 use core::{config::Config, manager::Manager};
-use ratatui::crossterm::event::{self, Event};
+use ratatui::crossterm::{event::{self, DisableMouseCapture, EnableMouseCapture, Event}, execute};
 use std::{
     sync::{
         Arc,
@@ -54,19 +54,25 @@ fn main() -> Result<()> {
 
     let mut terminal = ratatui::init(); // also installs a panic hook that restores the terminal
     let result = run(&mut terminal, &mut app, &term);
+    let mouse_cleanup = execute!(std::io::stdout(), DisableMouseCapture);
     ratatui::restore();
     app.shutdown(); // stop ssh children before the runtime goes away
-    result
+    result?;
+    Ok(mouse_cleanup?)
 }
 
 fn run(terminal: &mut ratatui::DefaultTerminal, app: &mut App, term: &AtomicBool) -> Result<()> {
+    execute!(std::io::stdout(), EnableMouseCapture)?;
     while !app.quit && !term.load(Ordering::Relaxed) {
-        terminal.draw(|f| tui::ui::draw(f, app))?;
         app.poll_events();
-        if event::poll(Duration::from_millis(100))?
-            && let Event::Key(key) = event::read()? {
-                app.on_key(key);
+        let area = terminal.draw(|f| tui::ui::draw(f, app))?.area;
+        if event::poll(Duration::from_millis(100))? {
+            match event::read()? {
+                Event::Key(key) => app.on_key(key),
+                Event::Mouse(mouse) => tui::ui::on_mouse(app, area, mouse),
+                _ => {}
             }
+        }
     }
     Ok(())
 }
