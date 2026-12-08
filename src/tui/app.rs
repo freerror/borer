@@ -24,7 +24,7 @@ pub enum Focus {
     Buttons,
 }
 
-pub const BUTTONS: [&str; 4] = ["New SSH tunnel", "Start all tunnels", "Stop all tunnels", "Exit"];
+pub const BUTTONS: [&str; 4] = ["New SSH tunnel", "Start auto tunnels", "Stop all tunnels", "Exit"];
 
 pub struct SecretDialog {
     pub req: SecretRequest,
@@ -172,10 +172,10 @@ impl App {
         self.manager.start(t);
     }
 
-    /// Start every tunnel flagged auto-start (called once at launch).
+    /// Start inactive tunnels flagged for auto-start.
     pub fn autostart(&mut self) {
         for t in self.config.tunnels.clone() {
-            if t.auto_start {
+            if t.auto_start && !self.state(t.id).is_active() {
                 self.start(&t);
             }
         }
@@ -205,12 +205,9 @@ impl App {
         }
     }
 
-    fn set_all(&mut self, on: bool) {
+    fn stop_all(&mut self) {
         for t in self.config.tunnels.clone() {
-            let active = self.state(t.id).is_active();
-            if on && !active {
-                self.start(&t);
-            } else if !on && active {
+            if self.state(t.id).is_active() {
                 self.stop(t.id);
             }
         }
@@ -274,8 +271,8 @@ impl App {
     fn activate_button(&mut self) {
         match self.button {
             0 => self.open_new(),
-            1 => self.set_all(true),
-            2 => self.set_all(false),
+            1 => self.autostart(),
+            2 => self.stop_all(),
             _ => self.quit = true,
         }
     }
@@ -535,15 +532,25 @@ mod tests {
     }
 
     #[test]
-    fn toggle_and_start_all() {
+    fn start_button_respects_auto_start_but_stop_all_includes_manual_tunnels() {
         let (mut a, _rt) = app();
         press(&mut a, KeyCode::Char('s'));
         assert!(a.state(1).is_active());
         press(&mut a, KeyCode::Char('s'));
         assert_eq!(a.state(1), TunnelState::Stopped);
-        a.set_all(true);
-        assert!(a.state(1).is_active() && a.state(2).is_active());
-        a.set_all(false);
+        a.config.tunnels[1].auto_start = true;
+        press(&mut a, KeyCode::Tab);
+        press(&mut a, KeyCode::Right);
+        press(&mut a, KeyCode::Enter);
+        assert_eq!(a.state(1), TunnelState::Stopped);
+        assert!(a.state(2).is_active());
+
+        press(&mut a, KeyCode::Tab);
+        press(&mut a, KeyCode::Char('s')); // manually start tunnel 1
+        assert!(a.state(1).is_active());
+        press(&mut a, KeyCode::Tab);
+        press(&mut a, KeyCode::Right);
+        press(&mut a, KeyCode::Enter);
         assert!(!a.state(1).is_active() && !a.state(2).is_active());
         a.shutdown();
     }

@@ -421,7 +421,7 @@ mod tests {
         let mut term = Terminal::new(TestBackend::new(110, 16)).unwrap();
         term.draw(|f| draw(f, &app)).unwrap();
         let text: String = term.backend().buffer().content().iter().map(|c| c.symbol()).collect();
-        for needle in ["demo-host", "Dynamic", "demo@192.0.2.10:22", "-:0", "Start all tunnels", "Exit"] {
+        for needle in ["demo-host", "Dynamic", "demo@192.0.2.10:22", "-:0", "Start auto tunnels", "Exit"] {
             assert!(text.contains(needle), "missing {needle}");
         }
     }
