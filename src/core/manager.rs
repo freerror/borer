@@ -235,7 +235,7 @@ enum Outcome {
 
 async fn run_once(t: &Tunnel, ctx: &Ctx, stop: &mut oneshot::Receiver<()>) -> Outcome {
     let id = t.id;
-    ctx.secrets.begin_attempt(id);
+
     // Say "port in use" up front (WSL often has Windows-side listeners on localhost).
     if t.kind != Kind::Remote
         && t.listen_port != 0
@@ -276,7 +276,7 @@ async fn run_once(t: &Tunnel, ctx: &Ctx, stop: &mut oneshot::Receiver<()>) -> Ou
         cmd.env("SSH_ASKPASS", exe)
             .env("SSH_ASKPASS_REQUIRE", "force")
             .env(askpass::ENV_SOCK, sock)
-            .env(askpass::ENV_TUNNEL, id.to_string());
+            .env(askpass::ENV_TUNNEL, ctx.secrets.begin_attempt(t));
     }
     let mut attempt = 0;
     let mut child = loop {
@@ -532,7 +532,7 @@ mod tests {
         let bin = script(
             "pw",
             &format!(
-                "pw=$(\"$SSH_ASKPASS\" \"u@h's password: \")\nif [ \"$pw\" = secret ]; then {UP}; exec sleep 30; fi\necho 'u@h: Permission denied (password).' >&2\nexit 255"
+                "pw=$(\"$SSH_ASKPASS\" \"Password: \")\nif [ \"$pw\" = secret ]; then {UP}; exec sleep 30; fi\necho 'u@h: Permission denied (password).' >&2\nexit 255"
             ),
         );
         let (mut m, mut rx) = Manager::new(Handle::current(), bin);
@@ -546,7 +546,7 @@ mod tests {
                 break r;
             }
         };
-        assert_eq!(req.prompt, "u@h's password:"); // trailing space trimmed by the protocol
+        assert_eq!(req.prompt, "Password:"); // trailing space trimmed by the protocol
         assert!(req.cacheable);
         req.answer(Some("wrong".into()));
         loop {
@@ -586,6 +586,26 @@ mod tests {
             }
         }
         m.stop(7);
+
+        // A different tunnel to the same host, and an edit to the original
+        // tunnel's SSH destination, must both prompt even for identical text.
+        let original = tunnel(false);
+        for t in [Tunnel { id: 8, ..original.clone() }, Tunnel { ssh_host: "other.invalid".into(), ..original }] {
+            m.start(&t);
+            loop {
+                match timeout(Duration::from_secs(10), rx.recv()).await.unwrap().unwrap() {
+                    Event::Secret(req) => {
+                        assert_eq!(req.id, t.id);
+                        assert_eq!(req.prompt, "Password:");
+                        req.answer(None);
+                        break;
+                    }
+                    Event::State { id, state: TunnelState::Running, .. } if id == t.id => panic!("credential reused"),
+                    _ => {}
+                }
+            }
+            m.stop(t.id);
+        }
     }
 
     #[tokio::test]

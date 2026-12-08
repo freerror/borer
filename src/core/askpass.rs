@@ -5,7 +5,7 @@
 //! an in-memory cache or asks the UI. Secrets never touch argv, env, disk or logs.
 use super::{
     manager::Event,
-    model::TunnelId,
+    model::{Tunnel, TunnelId},
 };
 use std::{
     collections::HashMap,
@@ -65,41 +65,50 @@ pub fn is_cacheable(prompt: &str) -> bool {
         && !["verification", "one-time", "otp", "code"].iter().any(|w| p.contains(w))
 }
 
-/// Cache keyed by the full prompt text (it embeds `user@host` or the key path),
-/// plus which entries each tunnel's current attempt used, so a rejected login
-/// evicts exactly what it used.
 #[derive(Default)]
-pub struct Secrets {
-    cache: Mutex<HashMap<String, Zeroizing<String>>>,
-    used: Mutex<HashMap<TunnelId, Vec<String>>>,
+struct Scope {
+    endpoint: (String, String, u16, Option<String>),
+    attempt: u64,
+    cache: HashMap<String, Zeroizing<String>>,
+    used: Vec<String>,
 }
 
+#[derive(Default)]
+pub struct Secrets(Mutex<HashMap<TunnelId, Scope>>);
+
 impl Secrets {
-    pub fn get(&self, prompt: &str) -> Option<String> {
-        self.cache.lock().unwrap().get(prompt).map(|v| v.to_string())
+    pub fn begin_attempt(&self, t: &Tunnel) -> String {
+        let mut scopes = self.0.lock().unwrap();
+        let scope = scopes.entry(t.id).or_default();
+        let endpoint = (t.ssh_user.clone(), t.ssh_host.clone(), t.ssh_port, t.identity.clone());
+        if scope.endpoint != endpoint {
+            scope.cache.clear();
+            scope.endpoint = endpoint;
+        }
+        scope.used.clear();
+        scope.attempt += 1;
+        format!("{}:{}", t.id, scope.attempt)
     }
-    pub fn put(&self, prompt: &str, value: String) {
-        self.cache.lock().unwrap().insert(prompt.to_string(), Zeroizing::new(value));
+
+    /// A delayed helper or UI answer must not access the next attempt's cache.
+    fn with_attempt<R>(&self, id: TunnelId, attempt: u64, f: impl FnOnce(&mut Scope) -> R) -> Option<R> {
+        let mut scopes = self.0.lock().unwrap();
+        let scope = scopes.get_mut(&id).filter(|s| s.attempt == attempt)?;
+        Some(f(scope))
     }
-    fn note_used(&self, id: TunnelId, prompt: &str) {
-        self.used.lock().unwrap().entry(id).or_default().push(prompt.to_string());
-    }
-    pub fn begin_attempt(&self, id: TunnelId) {
-        self.used.lock().unwrap().remove(&id);
-    }
-    /// Forget every cached secret the tunnel's last attempt used. Returns true if any.
+
     pub fn evict_used(&self, id: TunnelId) -> bool {
-        let prompts = self.used.lock().unwrap().remove(&id).unwrap_or_default();
-        let mut cache = self.cache.lock().unwrap();
+        let mut scopes = self.0.lock().unwrap();
+        let Some(scope) = scopes.get_mut(&id) else { return false };
         let mut any = false;
-        for p in &prompts {
-            any |= cache.remove(p).is_some(); // no short-circuit: evict them all
+        for prompt in scope.used.drain(..) {
+            any |= scope.cache.remove(&prompt).is_some();
         }
         any
     }
     #[cfg(test)]
     pub fn is_empty(&self) -> bool {
-        self.cache.lock().unwrap().is_empty()
+        self.0.lock().unwrap().values().all(|s| s.cache.is_empty())
     }
 }
 
@@ -195,13 +204,21 @@ async fn serve(
         return;
     }
     let Some((id, prompt)) = line.trim_end().split_once('\t') else { return };
-    let (Ok(id), prompt) = (id.parse::<TunnelId>(), prompt.to_string()) else { return };
+    let Some((id, attempt)) = id.split_once(':') else { return };
+    let (Ok(id), Ok(attempt)) = (id.parse::<TunnelId>(), attempt.parse::<u64>()) else { return };
+    let prompt = prompt.to_string();
     let cacheable = is_cacheable(&prompt);
 
     let answer: Option<String> = {
         let _one_at_a_time = gate.lock().await;
         // Re-check the cache inside the gate: an earlier dialog may have filled it.
-        match cacheable.then(|| secrets.get(&prompt)).flatten() {
+        let Some(cached) = secrets.with_attempt(id, attempt, |scope| {
+            scope.cache.get(&prompt).map(|v| {
+                scope.used.push(prompt.clone());
+                v.to_string()
+            })
+        }) else { return };
+        match cached {
             Some(v) => Some(v),
             None => {
                 let (rtx, rrx) = oneshot::channel();
@@ -211,9 +228,12 @@ async fn serve(
                 }
                 match timeout(ASK_TIMEOUT, rrx).await {
                     Ok(Ok(Some(v))) if !v.is_empty() => {
-                        if cacheable {
-                            secrets.put(&prompt, v.clone());
-                        }
+                        let Some(()) = secrets.with_attempt(id, attempt, |scope| {
+                            if cacheable {
+                                scope.cache.insert(prompt.clone(), Zeroizing::new(v.clone()));
+                                scope.used.push(prompt.clone());
+                            }
+                        }) else { return };
                         Some(v)
                     }
                     _ => None,
@@ -221,9 +241,6 @@ async fn serve(
             }
         }
     };
-    if answer.is_some() {
-        secrets.note_used(id, &prompt);
-    }
     let reply = Zeroizing::new(format!("{}\n", answer.unwrap_or_default()));
     let _ = w.write_all(reply.as_bytes()).await;
 }
