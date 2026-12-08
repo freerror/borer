@@ -69,7 +69,15 @@ impl Config {
 
     pub fn load(path: &Path) -> Result<Self> {
         match std::fs::read_to_string(path) {
-            Ok(s) => toml::from_str(&s).with_context(|| format!("parsing {}", path.display())),
+            Ok(s) => {
+                let config: Self = toml::from_str(&s).with_context(|| format!("parsing {}", path.display()))?;
+                for t in &config.tunnels {
+                    if let Err(reason) = t.check_ssh_options() {
+                        anyhow::bail!("{}: tunnel {}: {reason}", path.display(), t.id);
+                    }
+                }
+                Ok(config)
+            }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
             Err(e) => Err(e).with_context(|| format!("reading {}", path.display())),
         }
@@ -170,6 +178,21 @@ mod tests {
         fs::set_permissions(&dir, Permissions::from_mode(0o755)).unwrap();
         private_config_dir(&dir).unwrap();
         assert_eq!(fs::metadata(&dir).unwrap().permissions().mode() & 0o777, 0o700);
+    }
+
+    #[test]
+    fn rejects_option_like_ssh_fields_in_imported_config() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("tunnels.toml");
+        for (user, host, field) in [("demo", "-v", "SSH host"), (" -q", "host", "SSH user")] {
+            let mut t = Tunnel::blank(7);
+            t.ssh_user = user.into();
+            t.ssh_host = host.into();
+            let cfg = Config { tunnels: vec![t], ..Config::default() };
+            fs::write(&path, toml::to_string(&cfg).unwrap()).unwrap();
+            let err = Config::load(&path).unwrap_err().to_string();
+            assert!(err.contains(&format!("tunnel 7: {field}")), "{err}");
+        }
     }
 
     #[test]

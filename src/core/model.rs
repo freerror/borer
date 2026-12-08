@@ -78,6 +78,16 @@ impl Tunnel {
         }
     }
 
+    pub fn check_ssh_options(&self) -> Result<(), &'static str> {
+        if self.ssh_host.trim_start().starts_with('-') {
+            return Err("SSH host must not start with '-'");
+        }
+        if self.ssh_user.trim_start().starts_with('-') {
+            return Err("SSH user must not start with '-'");
+        }
+        Ok(())
+    }
+
     pub fn ssh_server(&self) -> String {
         if self.ssh_user.is_empty() {
             format!("{}:{}", self.ssh_host, self.ssh_port)

@@ -226,6 +226,7 @@ impl Form {
         if t.ssh_host.is_empty() {
             return Err("SSH host is required".into());
         }
+        t.check_ssh_options()?;
         t.ssh_port = port(Field::SshPort)?;
         let id = text(Field::Identity);
         t.identity = (!id.is_empty()).then_some(id);
@@ -254,6 +255,18 @@ mod tests {
         f.inputs[host] = Input::new("h".into());
         let t = f.build().unwrap();
         assert_eq!((t.name.as_str(), t.ssh_host.as_str()), ("x", "h"));
+    }
+
+    #[test]
+    fn rejects_option_like_ssh_fields() {
+        let mut t = Tunnel::blank(1);
+        t.name = "test".into();
+        for (user, host, field) in [("", " -v", "SSH host"), ("-q", "host", "SSH user")] {
+            t.ssh_user = user.into();
+            t.ssh_host = host.into();
+            let err = Form::new(&t, true, &[]).build().unwrap_err();
+            assert!(err.contains(field), "{err}");
+        }
     }
 
     #[test]

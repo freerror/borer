@@ -65,6 +65,7 @@ pub fn build_args(t: &Tunnel, askpass: bool, s: &Settings) -> Vec<String> {
             a.push(format!("{listen}:{}:{}", host_part(&t.dest_host), t.dest_port));
         }
     }
+    a.push("--".into());
     a.push(if t.ssh_user.is_empty() {
         t.ssh_host.clone()
     } else {
@@ -93,7 +94,7 @@ pub fn manual_check_command(t: &Tunnel) -> String {
         c += &format!(" -i {}", shell_quote(id));
     }
     let dest = if t.ssh_user.is_empty() { t.ssh_host.clone() } else { format!("{}@{}", t.ssh_user, t.ssh_host) };
-    c + " " + &shell_quote(&dest) + " exit"
+    c + " -- " + &shell_quote(&dest) + " exit"
 }
 
 /// Command that removes a stale `known_hosts` entry (host key changed).
@@ -125,7 +126,7 @@ mod tests {
     fn dynamic() {
         let a = build_args(&tun(Kind::Dynamic), false, &Settings::default());
         assert!(has_pair(&a, "-D", "127.0.0.1:8080"));
-        assert_eq!(a.last().unwrap(), "demo@192.0.2.10");
+        assert_eq!(&a[a.len() - 2..], ["--", "demo@192.0.2.10"]);
         assert!(a.contains(&"ExitOnForwardFailure=yes".to_string()));
         for option in ["ForkAfterAuthentication=no", "ControlMaster=no", "ControlPath=none"] {
             assert!(has_pair(&a, "-o", option));
@@ -160,7 +161,7 @@ mod tests {
         assert!(has_pair(&a, "-p", "2222"));
         assert!(has_pair(&a, "-i", "/k"));
         assert!(has_pair(&a, "-L", "[::1]:8080:[fe80::1]:8000"));
-        assert_eq!(a.last().unwrap(), "192.0.2.10");
+        assert_eq!(&a[a.len() - 2..], ["--", "192.0.2.10"]);
     }
 
     #[test]
@@ -175,10 +176,10 @@ mod tests {
     #[test]
     fn manual_command() {
         let mut t = tun(Kind::Dynamic);
-        assert_eq!(manual_check_command(&t), "ssh demo@192.0.2.10 exit");
+        assert_eq!(manual_check_command(&t), "ssh -- demo@192.0.2.10 exit");
         t.ssh_port = 2222;
         t.identity = Some("/home/me/my key".into());
-        assert_eq!(manual_check_command(&t), "ssh -p 2222 -i '/home/me/my key' demo@192.0.2.10 exit");
+        assert_eq!(manual_check_command(&t), "ssh -p 2222 -i '/home/me/my key' -- demo@192.0.2.10 exit");
         assert_eq!(forget_host_command(&t), "ssh-keygen -R '[192.0.2.10]:2222'");
         t.ssh_port = 22;
         assert_eq!(forget_host_command(&t), "ssh-keygen -R 192.0.2.10");
