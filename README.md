@@ -2,6 +2,8 @@
 
 Manage SSH tunnels from a terminal on Linux or WSL. bore uses your system `ssh` for local forwards, remote forwards and dynamic (SOCKS) proxies. It uses your usual SSH config, keys and agent.
 
+![bore terminal interface listing three demo SSH tunnels](assets/bore-demo.png)
+
 ## Installation
 
 Requires Rust (with Cargo) and the OpenSSH client. From the repository root:
