@@ -156,7 +156,7 @@ impl Manager {
         }
     }
 
-    /// Let ssh prompt for passwords/passphrases through `exe` (normally bore itself).
+    /// Let ssh prompt for passwords/passphrases through `exe` (normally borer itself).
     pub fn enable_askpass(&mut self, exe: PathBuf) -> std::io::Result<()> {
         let server = AskpassServer::start(&self.handle, self.ctx.tx.clone(), self.ctx.secrets.clone())?;
         self.ctx.askpass = Some((server.sock.clone(), exe));
@@ -256,7 +256,7 @@ async fn run_once(t: &Tunnel, ctx: &Ctx, stop: &mut oneshot::Receiver<()>) -> Ou
         .process_group(0);
     #[cfg(target_os = "linux")]
     {
-        // kill_on_drop cannot run when bore is killed. Arm the kernel before exec.
+        // kill_on_drop cannot run when borer is killed. Arm the kernel before exec.
         let parent = std::process::id();
         // SAFETY: the post-fork hook uses only syscalls and does not allocate or lock.
         unsafe {
@@ -354,7 +354,7 @@ async fn supervise(t: Tunnel, ctx: Ctx, mut stop: oneshot::Receiver<()>, retry: 
             .cloned()
             .unwrap_or_else(|| "ssh exited".into());
         if kind == FailKind::AuthDenied && ctx.secrets.evict_used(id) {
-            log("bore: login rejected, forgetting the cached secret".into());
+            log("borer: login rejected, forgetting the cached secret".into());
         }
         if is_uncertain(kind, uptime) {
             // Don't guess: park and let the user choose (also stops hammering the server).
@@ -369,7 +369,7 @@ async fn supervise(t: Tunnel, ctx: Ctx, mut stop: oneshot::Receiver<()>, retry: 
             return state(TunnelState::Failed { kind, msg });
         }
         let delay = jitter(ctx.backoff.delay(attempt));
-        log(format!("bore: {} - retry {attempt} in {:.0?}", kind.label(), delay));
+        log(format!("borer: {} - retry {attempt} in {:.0?}", kind.label(), delay));
         state(TunnelState::Reconnecting { attempt, retry_at: Instant::now() + delay, kind });
         tokio::select! {
             _ = sleep(delay) => {}
@@ -527,7 +527,7 @@ mod tests {
     async fn askpass_cache_and_eviction() {
         let helper = script(
             "helper",
-            "printf '%s\\t%s\\n' \"$BORE_ASKPASS_TUNNEL\" \"$1\" | nc -U -q1 \"$BORE_ASKPASS_SOCK\" | head -1",
+            "printf '%s\\t%s\\n' \"$BORER_ASKPASS_TUNNEL\" \"$1\" | nc -U -q1 \"$BORER_ASKPASS_SOCK\" | head -1",
         );
         let bin = script(
             "pw",

@@ -84,7 +84,7 @@ fn shell_quote(s: &str) -> String {
 }
 
 /// The command a user should run once, by hand, to verify the host key and
-/// make sure login works before letting bore use the host.
+/// make sure login works before letting borer use the host.
 pub fn manual_check_command(t: &Tunnel) -> String {
     let mut c = String::from("ssh");
     if t.ssh_port != 22 {

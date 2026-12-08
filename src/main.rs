@@ -14,17 +14,17 @@ use std::{
 use tui::app::App;
 
 fn main() -> Result<()> {
-    // ssh re-invokes us as its SSH_ASKPASS helper: answer from the running bore and exit.
+    // ssh re-invokes us as its SSH_ASKPASS helper: answer from the running borer and exit.
     if let Ok(sock) = std::env::var(core::askpass::ENV_SOCK) {
         std::process::exit(core::askpass::run_helper(&sock));
     }
-    let path = match std::env::var_os("BORE_CONFIG") {
+    let path = match std::env::var_os("BORER_CONFIG") {
         Some(p) => p.into(),
         None => Config::default_path()?,
     };
     let config = Config::load(&path)?;
     let rt = tokio::runtime::Runtime::new()?;
-    let bin = std::env::var("BORE_SSH").unwrap_or_else(|_| "ssh".into());
+    let bin = std::env::var("BORER_SSH").unwrap_or_else(|_| "ssh".into());
     let (mut manager, events) = Manager::new(rt.handle().clone(), bin);
     manager.set_settings(config.settings.clone());
     let askpass = std::env::current_exe().and_then(|exe| manager.enable_askpass(exe));

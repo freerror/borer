@@ -4,17 +4,17 @@ set -eu
 cd "$(dirname "$0")/.."
 demo=$(mktemp -d)
 trap 'rm -rf "$demo"' EXIT
-export BORE_CONFIG="$demo/tunnels.toml" BORE_SSH="$demo/mock-ssh"
-cat > "$BORE_SSH" <<'STUB'
+export BORER_CONFIG="$demo/tunnels.toml" BORER_SSH="$demo/mock-ssh"
+cat > "$BORER_SSH" <<'STUB'
 #!/bin/sh
 echo 'debug1: Local forwarding listening on demo port' >&2
 exec sleep 3600
 STUB
-chmod 700 "$BORE_SSH"
+chmod 700 "$BORER_SSH"
 id=0
 for name in 'Demo web' 'Demo database' 'Demo cache'; do
     id=$((id + 1))
-    cat >> "$BORE_CONFIG" <<TUNNEL
+    cat >> "$BORER_CONFIG" <<TUNNEL
 [[tunnel]]
 id = $id
 name = "$name"

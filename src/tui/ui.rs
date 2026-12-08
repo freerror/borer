@@ -41,7 +41,7 @@ pub fn draw(f: &mut Frame, app: &App) {
     let [title, body, log, buttons, status] = sections(area, app.show_log);
 
     f.render_widget(
-        Paragraph::new("Welcome to bore - SSH port forwarding tool")
+        Paragraph::new("borer SSH tunnel manager")
             .alignment(Alignment::Center)
             .bold(),
         title,
@@ -120,7 +120,7 @@ fn draw_decision(f: &mut Frame, app: &App, id: crate::core::model::TunnelId) {
         .map(|b| b.iter().rev().take(8).rev().map(|l| format!("  {l}")).collect())
         .unwrap_or_default();
     let text = format!(
-        "bore can't tell what went wrong, so it is not retrying on its own.\n\n{kind}: {msg}\n\nLast ssh output:\n{}\n\n[r] retry now   [s] stop   [l] show log   Esc: decide later",
+        "borer can't tell what went wrong, so it is not retrying on its own.\n\n{kind}: {msg}\n\nLast ssh output:\n{}\n\n[r] retry now   [s] stop   [l] show log   Esc: decide later",
         tail.join("\n")
     );
     popup(f, &format!("Tunnel problem - {}", app.tunnel_name(id)), &text, 90, tail.len() as u16 + 11);

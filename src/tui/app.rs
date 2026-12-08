@@ -60,7 +60,7 @@ impl HostKeyHelp {
             Some(_) => (
                 format!("Unknown host - {}", t.name),
                 format!(
-                    "{} is not in known_hosts yet, and bore never trusts a new host on\nits own. Run this once in a terminal:\n\n  {check}\n\nCheck the fingerprint against what the server's admin gave you,\nanswer 'yes', then press 's' here.",
+                    "{} is not in known_hosts yet, and borer never trusts a new host on\nits own. Run this once in a terminal:\n\n  {check}\n\nCheck the fingerprint against what the server's admin gave you,\nanswer 'yes', then press 's' here.",
                     t.ssh_host
                 ),
                 check,
@@ -506,7 +506,7 @@ mod tests {
         let mut cfg = Config::default();
         cfg.tunnels.push(Tunnel::blank(1));
         cfg.tunnels.push(Tunnel::blank(2));
-        let path = std::env::temp_dir().join(format!("bore-app-{}.toml", std::process::id()));
+        let path = std::env::temp_dir().join(format!("borer-app-{}.toml", std::process::id()));
         (App::new(cfg, path, m, rx), rt)
     }
 
@@ -529,7 +529,7 @@ mod tests {
     #[test]
     fn duplicate_is_a_new_entry_only_after_save() {
         let (mut a, _rt) = app();
-        a.path.set_file_name(format!("bore-duplicate-{}.toml", std::process::id()));
+        a.path.set_file_name(format!("borer-duplicate-{}.toml", std::process::id()));
         a.selected = 1;
         let source = &mut a.config.tunnels[1];
         source.name = "web".into();
@@ -607,7 +607,7 @@ mod tests {
     #[test]
     fn bulk_start_uses_saved_order_and_spaces_launches() {
         let (mut a, _rt) = app();
-        a.path.set_file_name(format!("bore-order-{}.toml", std::process::id()));
+        a.path.set_file_name(format!("borer-order-{}.toml", std::process::id()));
         a.config.tunnels.push(Tunnel::blank(3));
         for t in &mut a.config.tunnels {
             t.auto_start = true;

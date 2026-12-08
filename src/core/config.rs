@@ -61,7 +61,7 @@ fn replace_private(path: &Path, dir: &Path, contents: &[u8]) -> Result<()> {
 
 impl Config {
     pub fn default_path() -> Result<PathBuf> {
-        let dirs = directories::ProjectDirs::from("", "", "bore")
+        let dirs = directories::ProjectDirs::from("", "", "borer")
             .context("cannot determine config directory")?;
         private_config_dir(dirs.config_dir())?;
         Ok(dirs.config_dir().join("tunnels.toml"))
@@ -86,7 +86,7 @@ impl Config {
     pub fn save(&self, path: &Path) -> Result<()> {
         let contents = toml::to_string_pretty(self)?;
         let dir = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
-        // An existing BORE_CONFIG parent may be shared: never chmod it.
+        // An existing BORER_CONFIG parent may be shared: never chmod it.
         DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
         match fs::read(path) {
             Ok(previous) => replace_private(&path.with_extension("toml.bak"), dir, &previous)?,
@@ -116,7 +116,7 @@ mod tests {
         a.via = Some(2);
         a.auto_start = true;
         let cfg = Config { settings: Settings::default(), tunnels: vec![a, Tunnel::blank(2)] };
-        let dir = std::env::temp_dir().join(format!("bore-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("borer-test-{}", std::process::id()));
         let path = dir.join("tunnels.toml");
         cfg.save(&path).unwrap();
         assert_eq!(Config::load(&path).unwrap(), cfg);
@@ -135,7 +135,7 @@ mod tests {
 
     #[test]
     fn save_keeps_backup_and_parse_error_is_reported() {
-        let dir = std::env::temp_dir().join(format!("bore-bak-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("borer-bak-{}", std::process::id()));
         let path = dir.join("tunnels.toml");
         let mut cfg = Config::default();
         cfg.save(&path).unwrap();
@@ -172,7 +172,7 @@ mod tests {
     #[test]
     fn default_directory_is_private_on_creation_and_upgrade() {
         let root = tempfile::tempdir().unwrap();
-        let dir = root.path().join("bore");
+        let dir = root.path().join("borer");
         private_config_dir(&dir).unwrap();
         assert_eq!(fs::metadata(&dir).unwrap().permissions().mode() & 0o777, 0o700);
         fs::set_permissions(&dir, Permissions::from_mode(0o755)).unwrap();
@@ -197,7 +197,7 @@ mod tests {
 
     #[test]
     fn missing_file_is_empty() {
-        let cfg = Config::load(Path::new("/nonexistent/bore/x.toml")).unwrap();
+        let cfg = Config::load(Path::new("/nonexistent/borer/x.toml")).unwrap();
         assert!(cfg.tunnels.is_empty());
     }
 }
