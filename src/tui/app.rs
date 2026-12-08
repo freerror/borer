@@ -9,7 +9,8 @@ use crate::core::{
 };
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
+    time::{Duration, Instant},
     path::PathBuf,
 };
 use ratatui::crossterm::event::Event as CtEvent;
@@ -17,6 +18,7 @@ use tokio::sync::mpsc::UnboundedReceiver;
 use tui_input::{Input, backend::crossterm::EventHandler};
 
 const LOG_LINES: usize = 200;
+const START_INTERVAL: Duration = Duration::from_secs(3);
 
 #[derive(PartialEq, Eq, Clone, Copy)]
 pub enum Focus {
@@ -106,6 +108,8 @@ pub struct App {
     pub logs: HashMap<TunnelId, VecDeque<String>>,
     pub show_log: bool,
     queue: VecDeque<Queued>,
+    pending_starts: HashSet<TunnelId>,
+    next_start: Instant,
     manager: Manager,
     events: UnboundedReceiver<Event>,
     pub status: String,
@@ -131,6 +135,8 @@ impl App {
             logs: HashMap::new(),
             show_log: false,
             queue: VecDeque::new(),
+            pending_starts: HashSet::new(),
+            next_start: Instant::now(),
             manager,
             events,
             status: "Press ? for help".into(),
@@ -169,6 +175,7 @@ impl App {
     }
 
     fn start(&mut self, t: &Tunnel) {
+        self.pending_starts.remove(&t.id);
         self.states.insert(t.id, TunnelState::Starting);
         self.logs.remove(&t.id);
         self.manager.start(t);
@@ -176,14 +183,31 @@ impl App {
 
     /// Start inactive tunnels flagged for auto-start.
     pub fn autostart(&mut self) {
-        for t in self.config.tunnels.clone() {
+        for t in &self.config.tunnels {
             if t.auto_start && !self.state(t.id).is_active() {
+                self.pending_starts.insert(t.id);
+            }
+        }
+        self.advance_autostart(Instant::now());
+    }
+
+    fn advance_autostart(&mut self, now: Instant) {
+        if self.pending_starts.is_empty() || now < self.next_start {
+            return;
+        }
+        // Resolve IDs in the current saved order so moves and edits also apply while queued.
+        for t in &self.config.tunnels {
+            if self.pending_starts.remove(&t.id) && t.auto_start && !self.state(t.id).is_active() {
+                let t = t.clone();
                 self.start(&t);
+                self.next_start = now + START_INTERVAL;
+                break;
             }
         }
     }
 
     fn stop(&mut self, id: TunnelId) {
+        self.pending_starts.remove(&id);
         // Cancel prompts belonging to this tunnel; ssh is about to be killed anyway.
         self.queue.retain(|q| match q {
             Queued::Secret(r) if r.id == id => {
@@ -208,6 +232,8 @@ impl App {
     }
 
     fn stop_all(&mut self) {
+        self.pending_starts.clear();
+        self.next_start = Instant::now();
         for t in self.config.tunnels.clone() {
             if self.state(t.id).is_active() {
                 self.stop(t.id);
@@ -243,6 +269,7 @@ impl App {
                 Event::Secret(req) => self.queue.push_back(Queued::Secret(req)),
             }
         }
+        self.advance_autostart(Instant::now());
         // One dialog at a time, and never on top of another one.
         while matches!(self.dialog, Dialog::None)
             && let Some(q) = self.queue.pop_front()
@@ -410,6 +437,18 @@ impl App {
                 KeyCode::Esc | KeyCode::Up => self.focus = Focus::Table,
                 _ => {}
             },
+            KeyCode::Char('K') | KeyCode::Char('J') if n > 0 => {
+                let dest = if key.code == KeyCode::Char('K') {
+                    self.selected.saturating_sub(1)
+                } else {
+                    (self.selected + 1).min(n - 1)
+                };
+                if dest != self.selected {
+                    self.config.tunnels.swap(self.selected, dest);
+                    self.selected = dest;
+                    self.save();
+                }
+            }
             KeyCode::Up | KeyCode::Char('k') => self.selected = self.selected.saturating_sub(1),
             KeyCode::Down | KeyCode::Char('j') if n > 0 => {
                 self.selected = (self.selected + 1).min(n - 1)
@@ -530,6 +569,35 @@ mod tests {
         assert!(matches!(a.dialog, Dialog::None));
         assert!(a.status.contains("Restart"));
         std::fs::remove_file(&a.path).ok();
+        a.shutdown();
+    }
+
+    #[test]
+    fn bulk_start_uses_saved_order_and_spaces_launches() {
+        let (mut a, _rt) = app();
+        a.path.set_file_name(format!("bore-order-{}.toml", std::process::id()));
+        a.config.tunnels.push(Tunnel::blank(3));
+        for t in &mut a.config.tunnels {
+            t.auto_start = true;
+            t.listen_port = 0;
+        }
+        press(&mut a, KeyCode::Char('J'));
+        assert_eq!(a.current().unwrap().id, 1);
+        let saved = Config::load(&a.path).unwrap();
+        assert_eq!(saved.tunnels.iter().map(|t| t.id).collect::<Vec<_>>(), [2, 1, 3]);
+        std::fs::remove_file(&a.path).unwrap();
+
+        a.autostart();
+        assert!(a.state(2).is_active());
+        let due = a.next_start;
+        a.advance_autostart(due - Duration::from_millis(1));
+        assert_eq!(a.state(1), TunnelState::Stopped);
+        a.advance_autostart(due);
+        assert!(a.state(1).is_active());
+        assert_eq!(a.state(3), TunnelState::Stopped);
+        a.stop_all();
+        a.advance_autostart(due + START_INTERVAL);
+        assert_eq!(a.state(3), TunnelState::Stopped);
         a.shutdown();
     }
 

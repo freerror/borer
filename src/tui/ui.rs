@@ -133,6 +133,7 @@ fn draw_host_key(f: &mut Frame, h: &HostKeyHelp) {
 
 const HELP: &str = "\
  ↑/↓ j/k   select tunnel
+ K/J       move entry up/down (auto-starts run 3s apart)
  Enter/e   edit tunnel
  n         new tunnel
  d         delete tunnel
