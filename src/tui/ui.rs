@@ -136,7 +136,7 @@ const HELP: &str = "\
  K/J       move entry up/down (auto-starts run 3s apart)
  Enter/e   edit tunnel
  n         new tunnel
- d         delete tunnel
+ D / d     duplicate / delete selected tunnel
  s/Space   start / stop
  l         toggle ssh output pane
  a         toggle auto-start

@@ -457,6 +457,13 @@ impl App {
                 self.dialog = Dialog::Decision(self.config.tunnels[self.selected].id);
             }
             KeyCode::Enter | KeyCode::Char('e') => self.open_edit(),
+            KeyCode::Char('D') => {
+                if let Some(mut copy) = self.current().cloned() {
+                    copy.id = self.config.next_id();
+                    copy.name.push_str(" (copy)");
+                    self.dialog = Dialog::Edit(Box::new(Form::new(&copy, true, &self.config.tunnels)));
+                }
+            }
             KeyCode::Char('d') => {
                 if let Some(t) = self.current() {
                     self.dialog = Dialog::ConfirmDelete(t.id);
@@ -517,6 +524,31 @@ mod tests {
         assert_eq!(a.config.tunnels.len(), 1);
         assert_eq!(a.config.tunnels[0].via, None);
         std::fs::remove_file(&a.path).ok();
+    }
+
+    #[test]
+    fn duplicate_is_a_new_entry_only_after_save() {
+        let (mut a, _rt) = app();
+        a.path.set_file_name(format!("bore-duplicate-{}.toml", std::process::id()));
+        a.selected = 1;
+        let source = &mut a.config.tunnels[1];
+        source.name = "web".into();
+        source.ssh_host = "example.org".into();
+        source.listen_port = 9123;
+        press(&mut a, KeyCode::Char('D'));
+        press(&mut a, KeyCode::Esc);
+        assert_eq!(a.config.tunnels.len(), 2);
+        press(&mut a, KeyCode::Char('D'));
+        press(&mut a, KeyCode::Enter);
+        let saved = Config::load(&a.path).unwrap();
+        assert_eq!(saved.tunnels.len(), 3);
+        assert_eq!(saved.tunnels[1].name, "web");
+        let copy = &saved.tunnels[a.selected];
+        assert_eq!(copy.id, 3);
+        assert_eq!(copy.name, "web (copy)");
+        assert_eq!(copy.ssh_host, "example.org");
+        assert_eq!(copy.listen_port, 9123);
+        std::fs::remove_file(&a.path).unwrap();
     }
 
     #[test]
