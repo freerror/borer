@@ -48,6 +48,7 @@ dependencies = [
  "anyhow",
  "base64",
  "directories",
+ "libc",
  "ratatui",
  "serde",
  "thiserror",

@@ -23,6 +23,10 @@ pub fn build_args(t: &Tunnel, askpass: bool, s: &Settings) -> Vec<String> {
     // Host keys are never auto-accepted: the user confirms a new host by hand
     // first (see `manual_check_command`).
     let mut opts = vec![
+        // Keep the forward in the supervised child, not a daemon or shared master.
+        "ForkAfterAuthentication=no".to_string(),
+        "ControlMaster=no".to_string(),
+        "ControlPath=none".to_string(),
         "ExitOnForwardFailure=yes".to_string(),
         format!("ServerAliveInterval={}", s.keepalive_interval),
         format!("ServerAliveCountMax={}", s.keepalive_count),
@@ -123,6 +127,9 @@ mod tests {
         assert!(has_pair(&a, "-D", "127.0.0.1:8080"));
         assert_eq!(a.last().unwrap(), "demo@192.0.2.10");
         assert!(a.contains(&"ExitOnForwardFailure=yes".to_string()));
+        for option in ["ForkAfterAuthentication=no", "ControlMaster=no", "ControlPath=none"] {
+            assert!(has_pair(&a, "-o", option));
+        }
         assert!(!a.contains(&"-p".to_string()));
     }
 

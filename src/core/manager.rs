@@ -254,6 +254,24 @@ async fn run_once(t: &Tunnel, ctx: &Ctx, stop: &mut oneshot::Receiver<()>) -> Ou
         .stderr(Stdio::piped())
         .kill_on_drop(true)
         .process_group(0);
+    #[cfg(target_os = "linux")]
+    {
+        // kill_on_drop cannot run when bore is killed. Arm the kernel before exec.
+        let parent = std::process::id();
+        // SAFETY: the post-fork hook uses only syscalls and does not allocate or lock.
+        unsafe {
+            cmd.pre_exec(move || {
+                if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL, 0, 0, 0) < 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                // The parent may already have died between fork and prctl.
+                if libc::getppid() as u32 != parent {
+                    libc::_exit(1);
+                }
+                Ok(())
+            });
+        }
+    }
     if let Some((sock, exe)) = &ctx.askpass {
         cmd.env("SSH_ASKPASS", exe)
             .env("SSH_ASKPASS_REQUIRE", "force")
@@ -399,6 +417,7 @@ mod tests {
 
     fn tunnel(reconnect: bool) -> Tunnel {
         let mut t = Tunnel::blank(7);
+        t.listen_port = 0; // stub processes don't bind; avoid racing other tests' port probes
         t.kind = Kind::Dynamic;
         t.ssh_host = "h".into();
         t.auto_reconnect = reconnect;

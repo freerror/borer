@@ -14,3 +14,6 @@ tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread", "process"
 toml = "1.1.8"
 tui-input = { version = "0.15.5", default-features = false, features = ["crossterm"] }
 zeroize = "1.9.1"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
